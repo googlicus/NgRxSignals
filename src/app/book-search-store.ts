@@ -1,6 +1,9 @@
 import { patchState, signalStore, withComputed, withMethods, withState } from '@ngrx/signals';
 import { Book } from './book';
-import { computed } from '@angular/core';
+import { computed, inject } from '@angular/core';
+import { BookService } from './book-search/book-service';
+import { rxMethod } from '@ngrx/signals/rxjs-interop';
+import { catchError, debounceTime, distinctUntilChanged, firstValueFrom, pipe, switchMap, tap } from 'rxjs';
 
 // The BookSearchStore instance will contain the following properties:
 // books: Signal<Book[]>
@@ -50,7 +53,29 @@ export const BookSearchStore = signalStore(
     })),
     // 👇 Accessing a store instance with previously defined state signals,
     // properties, and methods.
-    withMethods((store) => ({
+    withMethods((store, bookService = inject(BookService)) => ({
+        // 👇 Defining a method to load all books.
+        async loadAllBooks(): Promise<void> {
+            patchState(store, {isLoading: true});
+            const books = await firstValueFrom(bookService.getAll());
+            patchState(store, {books, isLoading: false});
+        },
+        loadByQuery: rxMethod<string>(pipe(
+            debounceTime(300),
+            distinctUntilChanged(),
+            tap(() => patchState(store, {isLoading: true})),
+            switchMap((query) => {
+                return bookService.getByQuery(query).pipe(
+                    tap((books) => {
+                        patchState(store, {books, isLoading: false});
+                    }),
+                    catchError((err) => {
+                        console.log(err);
+                        patchState(store, {isLoading: false})
+                        return err;
+                    }))
+            })
+        )),
         updateQuery(query: string): void {
             // 👇 Updating state using the `patchState` function.
             patchState(store, (state) => ({filter: {...state.filter, query}}));
